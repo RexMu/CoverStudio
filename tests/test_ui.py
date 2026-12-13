@@ -309,13 +309,16 @@ class UITests(unittest.TestCase):
         import shutil
         bundle = self.root/"fake-bundle"
         (bundle/"assets").mkdir(parents=True, exist_ok=True)
-        for name in ("app-icon.ico", "splash-art.png"):
+        for name in ("app-icon.ico", "app-icon.png", "splash-art.png"):
             shutil.copy2(asset_path(name), bundle/"assets"/name)
         with patch.object(sys, "_MEIPASS", str(bundle), create=True):
             self.assertEqual(asset_path("app-icon.ico"), bundle/"assets"/"app-icon.ico")
             icon = application_icon()
             self.assertFalse(icon.isNull())
-            self.assertEqual({s.width() for s in icon.availableSizes()}, {16, 20, 24, 32, 40, 48, 64, 96, 128, 256})
+            if sys.platform == "darwin":
+                self.assertGreaterEqual(max(s.width() for s in icon.availableSizes()), 512)
+            else:
+                self.assertEqual({s.width() for s in icon.availableSizes()}, {16, 20, 24, 32, 40, 48, 64, 96, 128, 256})
             splash = StartupSplash(icon)
             splash.show()
             self.app.processEvents()
