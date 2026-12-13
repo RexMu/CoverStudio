@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-14          # M 系列（arm64）
+    runs-on: macos-15          # M 系列（arm64）
     timeout-minutes: 45
     env:
       QT_QPA_PLATFORM: offscreen
