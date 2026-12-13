@@ -163,6 +163,8 @@ class Timeline(QtWidgets.QWidget):
         self.punch_live = None
         self.position = 0
         self.selected = -1
+        self._wave_cache = None
+        self._wave_cache_key = None
         self.setMinimumHeight(170)
         self.setMouseTracking(True)
         self.setToolTip("點擊波形移動播放位置並選取片段；青綠色為影片原音，金色為伴奏")
@@ -170,7 +172,11 @@ class Timeline(QtWidgets.QWidget):
     def total(self):
         if self.override_duration:
             return self.override_duration
-        return self.project.duration if self.project else 0
+        return self.project.mix_duration if self.project else 0
+
+    def invalidate_cache(self):
+        self._wave_cache = None
+        self._wave_cache_key = None
 
     def time_x(self, t):
         return 12 + t/max(.001, self.total())*max(1, self.width()-24)
@@ -269,71 +275,123 @@ class Timeline(QtWidgets.QWidget):
                 QtWidgets.QToolTip.showText(pos, text, self)
                 return
 
-    def paintEvent(self, event):
-        p = QtGui.QPainter(self)
-        p.fillRect(self.rect(), QtGui.QColor(theme.c("#101b27")))
-        if self.show_demo and self.project is not None and not self.project.source \
-                and not self.project.backing and not self.override_duration:
-            self.paint_demo(p)
-            return
-        if not self.project or self.total() <= 0:
-            p.setPen(QtGui.QColor(theme.c("#7f92a8")))
-            p.drawText(self.rect(), QtCore.Qt.AlignCenter, self.empty_text)
-            return
-        d = self.total()
+    def _cache_key(self, d, rows, dpr):
+        live = self.punch_live
+        live_cut = (live[0], round(live[1], 4)) if live is not None else None
+        row_sig = tuple(
+            (track, id(wave), len(wave), round(duration, 4), round(shift, 5), color, tuple(segments))
+            for track, wave, duration, shift, color, segments in rows
+        )
+        return (self.width(), self.height(), round(dpr, 2), theme.current(), round(d, 4),
+                self.selected_track if len(rows) > 2 else -1, live_cut, row_sig)
+
+    def _render_static_cache(self, d, rows, dpr):
+        w, h = max(1, self.width()), max(1, self.height())
+        pm = QtGui.QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        p = QtGui.QPainter(pm)
+        p.fillRect(QtCore.QRect(0, 0, w, h), QtGui.QColor(theme.c("#101b27")))
         top = self.TOP
-        p.setPen(QtGui.QColor(theme.c("#7f92a8")))
+        ruler_pen = QtGui.QPen(QtGui.QColor(theme.c("#7f92a8")))
+        grid_pen = QtGui.QPen(QtGui.QColor(theme.c("#223344")))
         for t in np.linspace(0, d, 9):
             x = self.time_x(t)
             text = f"{t:.1f}s" if d < 16 else f"{int(t)//60}:{int(t)%60:02}"
+            p.setPen(ruler_pen)
             p.drawText(int(x)-22, 2, 48, 20, QtCore.Qt.AlignCenter, text)
-            p.setPen(QtGui.QColor(theme.c("#223344")))
-            p.drawLine(QtCore.QPointF(x, top), QtCore.QPointF(x, self.height()-8))
-            p.setPen(QtGui.QColor(theme.c("#7f92a8")))
-        rows = self.rows()
+            p.setPen(grid_pen)
+            p.drawLine(QtCore.QPointF(x, top), QtCore.QPointF(x, h-8))
         multi = len(rows) > 2
         live = self.punch_live
+        seam_pen = QtGui.QPen(QtGui.QColor(255, 255, 255, 130), 1)
         for row, (track, wave, duration, shift, color, segments) in enumerate(rows):
             lane_top, track_h = self.lane(row)
             mid = lane_top + track_h / 2
             if multi and track == self.selected_track:
                 tint = QtGui.QColor(theme.c(color))
                 tint.setAlpha(22)
-                p.fillRect(QtCore.QRectF(8, lane_top, self.width() - 16, track_h), tint)
+                p.fillRect(QtCore.QRectF(8, lane_top, w - 16, track_h), tint)
             live_here = live is not None and live[0] == row
             if track not in (None, 0) and not len(wave) and not live_here:
-                p.setPen(QtGui.QColor(theme.c("#7f92a8")))
-                p.drawText(QtCore.QRectF(0, lane_top, self.width(), track_h), QtCore.Qt.AlignCenter,
+                p.setPen(ruler_pen)
+                p.drawText(QtCore.QRectF(0, lane_top, w, track_h), QtCore.Qt.AlignCenter,
                            f"尚未錄音 · 選取這一軌後按「開始錄第 {track + 1} 軌」")
                 continue
-            base_pen = QtGui.QPen(QtGui.QColor(theme.c(color)), 1)
-            p.setPen(base_pen)
-            for pixel in range(12, self.width()-12):
+            if not len(wave):
+                continue
+            base_color = theme.c(color)
+            pen_cache = {base_color: QtGui.QPen(QtGui.QColor(base_color), 1)}
+            active_color = base_color
+            p.setPen(pen_cache[base_color])
+            wave_len = len(wave)
+            inv_dur = wave_len / max(.001, duration)
+            scale_h = track_h * .38
+            cut_t = live[1] if live_here else None
+            for pixel in range(12, w - 12):
                 t_main = self.x_time(pixel)
-                if live_here and t_main >= live[1]:
-                    _row, _start, times, peaks, live_color = live
-                    if len(times) and t_main <= times[-1]:
-                        i = min(len(peaks) - 1, int(np.searchsorted(times, t_main)))
-                        height = float(peaks[i]) * track_h * .38
-                        p.setPen(QtGui.QPen(QtGui.QColor(theme.c(live_color)), 1))
-                        p.drawLine(QtCore.QPointF(pixel, mid - height), QtCore.QPointF(pixel, mid + height))
-                    continue
+                if cut_t is not None and t_main >= cut_t:
+                    break
                 t = t_main - shift
-                if not len(wave) or not 0 <= t < duration:
+                if not 0 <= t < duration:
                     continue
                 if segments:
                     number = next((s[2] for s in segments if s[0] <= t < s[1]), segments[-1][2])
-                    p.setPen(QtGui.QPen(QtGui.QColor(theme.c(take_color(number, track or 0))), 1))
-                elif live_here:
-                    p.setPen(base_pen)
-                index = min(len(wave)-1, int(t/max(.001, duration)*len(wave)))
-                height = float(wave[index])*track_h*.38
-                p.drawLine(QtCore.QPointF(pixel, mid-height), QtCore.QPointF(pixel, mid+height))
-            # Seams between takes.
+                    seg_color = theme.c(take_color(number, track or 0))
+                    if seg_color != active_color:
+                        pen = pen_cache.get(seg_color)
+                        if pen is None:
+                            pen = pen_cache[seg_color] = QtGui.QPen(QtGui.QColor(seg_color), 1)
+                        p.setPen(pen)
+                        active_color = seg_color
+                index = min(wave_len - 1, int(t * inv_dur))
+                height = float(wave[index]) * scale_h
+                p.drawLine(QtCore.QPointF(pixel, mid - height), QtCore.QPointF(pixel, mid + height))
             for start, _end, _number in segments[1:]:
                 x = self.time_x(start + shift)
-                p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 130), 1))
+                p.setPen(seam_pen)
                 p.drawLine(QtCore.QPointF(x, lane_top), QtCore.QPointF(x, lane_top + track_h))
+        p.end()
+        return pm
+
+    def paintEvent(self, event):
+        p = QtGui.QPainter(self)
+        if self.show_demo and self.project is not None and not self.project.source \
+                and not self.project.backing and not self.override_duration:
+            p.fillRect(self.rect(), QtGui.QColor(theme.c("#101b27")))
+            self.paint_demo(p)
+            return
+        if not self.project or self.total() <= 0:
+            p.fillRect(self.rect(), QtGui.QColor(theme.c("#101b27")))
+            p.setPen(QtGui.QColor(theme.c("#7f92a8")))
+            p.drawText(self.rect(), QtCore.Qt.AlignCenter, self.empty_text)
+            return
+        d = self.total()
+        top = self.TOP
+        rows = self.rows()
+        dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        key = self._cache_key(d, rows, dpr)
+        if self._wave_cache is None or self._wave_cache_key != key:
+            self._wave_cache = self._render_static_cache(d, rows, dpr)
+            self._wave_cache_key = key
+        p.drawPixmap(0, 0, self._wave_cache)
+        # Overlay live punch-in / extra-track take without rebuilding static lanes.
+        live = self.punch_live
+        if live is not None:
+            row, start_t, times, peaks, live_color = live
+            if 0 <= row < len(rows) and len(times):
+                lane_top, track_h = self.lane(row)
+                mid = lane_top + track_h / 2
+                scale_h = track_h * .38
+                p.setPen(QtGui.QPen(QtGui.QColor(theme.c(live_color)), 1))
+                start_px = max(12, int(self.time_x(start_t)))
+                end_px = min(self.width() - 12, int(self.time_x(times[-1])) + 1)
+                for pixel in range(start_px, end_px):
+                    t_main = self.x_time(pixel)
+                    if t_main < start_t or t_main > times[-1]:
+                        continue
+                    i = min(len(peaks) - 1, int(np.searchsorted(times, t_main)))
+                    height = float(peaks[i]) * scale_h
+                    p.drawLine(QtCore.QPointF(pixel, mid - height), QtCore.QPointF(pixel, mid + height))
         # Gray shading on deleted regions, selection outline on a retained clip.
         last = 0
         clips = [] if self.override_duration else self.project.clips

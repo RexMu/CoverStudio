@@ -87,6 +87,11 @@ class LevelMeter(W.QWidget):
         self.clipped = False
         self.update()
 
+    def mousePressEvent(self, event):
+        if self.clipped:
+            self.reset_clip()
+        super().mousePressEvent(event)
+
     @staticmethod
     def position(value):
         return max(0.0, min(1.0, (db(value) + 60) / 60))
@@ -106,10 +111,12 @@ class LevelMeter(W.QWidget):
                 color = "#e9b853"
             else:
                 color = "#2ac5bf"
-            on = i < lit or i == hold
-            p.setBrush(QtGui.QColor(theme.c(color if on else "#22344a")))
-            p.setPen(QtCore.Qt.NoPen)
-            p.drawRoundedRect(QtCore.QRectF(i * (width + gap), 0, width, self.height()), 2, 2)
+            latched = self.clipped and i == n - 1
+            on = i < lit or i == hold or latched
+            rect = QtCore.QRectF(i * (width + gap), 0, width, self.height())
+            p.setBrush(QtGui.QColor("#ff3b30" if latched else theme.c(color if on else "#22344a")))
+            p.setPen(QtGui.QPen(QtGui.QColor("#ffd2cc"), 1) if latched else QtCore.Qt.NoPen)
+            p.drawRoundedRect(rect, 2, 2)
 
 
 def _labelled(text, widget):

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import AUTHOR, VERSION_LABEL, __version__, theme
+from . import AUTHOR, VERSION_LABEL, __version__, audio_backend, recorder, storage, theme
 from .branding import APP_NAME, application_icon, asset_path, dark_palette
 from .edit_dialog import EditDialog
 from .effect_panels import CollapsibleEffect, PresetBar
@@ -15,106 +15,15 @@ from .help_dialog import HelpDialog
 from .help_text import COMP_HELP, EQ_HELP, PRESETS, REVB_HELP
 from .alignment import align_files
 from .engine import audio_origin, export, export_stems, render_mix, stem_plan
-from . import recorder, storage
 from .media import active_range, decode_mono, decode_stereo, probe, thumbnail, waveform
 from .model import MAX_TRACKS, TRACK_NAMES, Clip, Effects, Project, Punch, PunchUndo, Track
 from .record_panel import CalibrationDialog, ElidedLabel, NewProjectDialog, PanDialog, RecordPanel
 from .qt import QT6, QtCore, QtGui, QtMultimedia, QtWidgets as W, QtMultimediaWidgets, Signal, player, source, state_stopped
+from .styles import STYLE, style_sheet
 from .widgets import EQGraph, Timeline, WelcomeView, Worker, take_color
 
 VIDEO_FILTER = "影片 (*.mp4 *.mov *.mkv *.avi *.webm);;所有檔案 (*)"
 AUDIO_FILTER = "伴奏 (*.mp3 *.wav *.flac *.m4a *.aac *.ogg);;所有檔案 (*)"
-
-STYLE = """
-QWidget { background: transparent; color: #e5edf7; font-family: 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei UI', 'Noto Sans CJK TC'; font-size: 13px; }
-QMainWindow { background: qradialgradient(cx:0.3, cy:-0.15, radius:1.1, fx:0.3, fy:-0.15, stop:0 #1a3046, stop:0.55 #0e1a28, stop:1 #0a121c); }
-QDialog, QMessageBox, QMenu, QInputDialog, QFileDialog, QComboBoxPrivateContainer { background: #101923; }
-QFrame#card, QGroupBox, QFrame#headerBar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1b2c40, stop:1 #142232); border: 1px solid #22354b; border-top-color: #2e4862; border-bottom-color: #0b1520; border-radius: 10px; }
-QGroupBox { margin-top: 12px; padding: 12px 10px 8px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; }
-QLabel { background: transparent; }
-QLabel#title { font-size: 15px; font-weight: 700; }
-QLabel#muted { color: #91a4b9; font-size: 12px; }
-QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #22364c, stop:1 #1a2a3d); border: 1px solid #2b4058; border-top-color: #3a5774; border-bottom-color: #0b141e; border-radius: 7px; padding: 7px 12px; }
-QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2c465f, stop:1 #223851); }
-QPushButton:pressed { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #15222f, stop:1 #1b2b3d); border-top-color: #0b141e; border-bottom-color: #2b4058; }
-QPushButton:disabled { color: #617386; background: #15222f; border-color: #1b2b3d; }
-QPushButton#primary, QPushButton#cta { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4fe0d8, stop:1 #22b3ad); color: #06201f; border: 1px solid #128580; border-top-color: #8ff0ea; border-bottom-color: #0e6d69; font-weight: 700; }
-QPushButton#cta { padding: 8px 18px; border-radius: 8px; }
-QPushButton#primary:disabled, QPushButton#cta:disabled { background: #15222f; color: #617386; border-color: #1b2b3d; }
-QFrame#headerBar QPushButton { padding: 6px 9px; }
-QPushButton#iconButton { min-width: 18px; max-width: 18px; padding: 7px 8px; border-radius: 15px; font-weight: 700; }
-QPushButton#primary:hover, QPushButton#cta:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #63e8e0, stop:1 #2bc0b9); }
-QPushButton#danger { color: #ffb5ac; }
-QPushButton:checked { background: #31546b; border-color: #32d4ce; }
-QDoubleSpinBox, QSpinBox, QComboBox { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0a121d, stop:1 #0d1724); border: 1px solid #1a2a3b; border-top-color: #050c14; border-bottom-color: #25384e; border-radius: 5px; padding: 2px 4px; min-height: 22px; }
-QDoubleSpinBox, QSpinBox { padding-right: 18px; }
-QDoubleSpinBox::up-button, QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 17px; border-left: 1px solid #3c526b; border-top-right-radius: 4px; background: #1a2b3c; }
-QDoubleSpinBox::down-button, QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 17px; border-left: 1px solid #3c526b; border-top: 1px solid #2c3f53; border-bottom-right-radius: 4px; background: #1a2b3c; }
-QDoubleSpinBox::up-button:hover, QSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover, QSpinBox::down-button:hover { background: #2a4054; }
-QDoubleSpinBox::up-button:pressed, QSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed, QSpinBox::down-button:pressed { background: #31546b; }
-QDoubleSpinBox::up-arrow, QSpinBox::up-arrow { image: url("@UP@"); width: 9px; height: 6px; }
-QDoubleSpinBox::up-arrow:disabled, QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:off, QSpinBox::up-arrow:off { image: url("@UPD@"); }
-QDoubleSpinBox::down-arrow, QSpinBox::down-arrow { image: url("@DOWN@"); width: 9px; height: 6px; }
-QDoubleSpinBox::down-arrow:disabled, QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:off, QSpinBox::down-arrow:off { image: url("@DOWND@"); }
-QToolButton#info { background: transparent; color: #8fb4cc; border: 1px solid #56738b; border-radius: 10px; font-weight: 700; font-size: 11px; }
-QToolButton#info:hover { color: #0b2a30; background: #32d4ce; border-color: #32d4ce; }
-QFrame#infoPopup { background: #1b2e40; border: 1px solid #43657e; border-radius: 8px; }
-QLabel#infoText { color: #dbe7f2; font-size: 12px; }
-QPushButton#preset { padding: 6px 12px; border-radius: 14px; }
-QPushButton#preset:checked { background: #24bdb9; color: #082b32; border-color: #24bdb9; font-weight: 700; }
-QLabel#presetCustom { color: #617386; padding: 0 6px; }
-QLabel#presetCustom:enabled { color: #e9b853; font-weight: 600; }
-QPushButton#record { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ff6f64, stop:1 #d6433a); color: #ffffff; border: 1px solid #9e2a23; border-top-color: #ff9a91; border-radius: 10px; padding: 13px; font-size: 16px; font-weight: 700; }
-QPushButton#record:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ff8177, stop:1 #e0463c); }
-QPushButton#record:disabled { background: #4a3134; color: #a99; }
-QPushButton#stopRecord { background: #2b3b4d; color: #ffffff; border: 1px solid #ff8a7a; border-radius: 8px; padding: 13px; font-size: 16px; font-weight: 700; }
-QPushButton#modeCard { text-align: left; padding: 16px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1b2c40, stop:1 #142232); border: 1px solid #304359; border-radius: 10px; font-size: 13px; }
-QPushButton#modeCard:checked { background: #17333a; border: 2px solid #32d4ce; }
-QLabel#modeBadge { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0a121d, stop:1 #0d1724); border: 1px solid #1a2a3b; border-top-color: #050c14; border-bottom-color: #25384e; border-radius: 13px; padding: 5px 12px; font-weight: 600; color: #32d4ce; }
-QPushButton#editButton { background: #17333a; border: 1px solid #24bdb9; font-weight: 700; }
-QPushButton#editButton:hover { background: #1d4249; }
-QPushButton#themeButton { border-radius: 16px; padding: 7px 14px; }
-QSplitter::handle { background: #1a2a3b; margin: 6px 2px; border-radius: 2px; }
-QSplitter::handle:hover { background: #2ac5bf; }
-QToolButton#section { background: transparent; border: none; font-weight: 600; padding: 4px 2px; text-align: left; }
-QToolButton#section:hover { color: #32d4ce; }
-QWidget#effectHead, QWidget#effectBody { background: transparent; }
-QToolButton#effectArrow { background: transparent; border: none; color: #b4c5d5; border-radius: 4px; }
-QToolButton#effectArrow:hover { background: #2a4054; }
-QWidget#effectBody QLabel:disabled, QWidget#effectBody QDoubleSpinBox:disabled { color: #75889b; }
-QComboBox QAbstractItemView { background: #192d40; selection-background-color: #28646a; }
-QSlider::groove:horizontal { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0a121d, stop:1 #0d1724); border: 1px solid #050c14; height: 5px; border-radius: 3px; }
-QSlider::sub-page:horizontal { background: #2ac5bf; border-radius: 2px; }
-QSlider::handle:horizontal { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #c7d4e0); border: 1px solid #0b141e; width: 13px; margin: -6px 0; border-radius: 7px; }
-QCheckBox { background: transparent; spacing: 7px; }
-QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #2b4058; border-top-color: #050c14; border-radius: 4px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0a121d, stop:1 #0d1724); }
-QCheckBox::indicator:checked { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4fe0d8, stop:1 #22b3ad); border-color: #128580; }
-QListWidget { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0a121d, stop:1 #0d1724); border: 1px solid #1a2a3b; border-top-color: #050c14; border-radius: 6px; }
-QListWidget::item { padding: 6px; }
-QListWidget::item:selected { background: #25485b; }
-QProgressBar { border: 1px solid #1a2a3b; height: 8px; border-radius: 4px; background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0a121d, stop:1 #0d1724); }
-QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #4fe0d8, stop:1 #22b3ad); border-radius: 4px; }
-QScrollArea { border: none; }
-QToolButton { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 1px 4px; }
-QToolButton:hover { background: #2c465f; border-color: #2b4058; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
-QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: #2b4058; border-radius: 3px; min-height: 24px; min-width: 24px; }
-QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: #3a5774; }
-QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: transparent; border: none; width: 0; height: 0; }
-QStatusBar { color: #9db0c4; }
-QToolTip { background: #253d51; color: #eff7ff; border: 1px solid #527084; }
-"""
-
-
-def style_sheet():
-    """STYLE with absolute arrow-image paths (works from source and the EXE)."""
-    sheet = STYLE
-    for token, name in (("@UP@", "spin-up.png"), ("@UPD@", "spin-up-disabled.png"),
-                        ("@DOWN@", "spin-down.png"), ("@DOWND@", "spin-down-disabled.png")):
-        sheet = sheet.replace(token, asset_path(name).as_posix())
-    return theme.css(sheet)
 
 
 def button(text, callback, primary=False):
@@ -186,6 +95,8 @@ class MainWindow(W.QMainWindow):
         super().__init__()
         self.project = Project()
         self.project_path = None
+        self.saved_recordings = set()
+        self.pending_trash = set()
         self.dirty = False
         self.change_count = 0       # bumped on every change that outdates the preview
         self.preview_dirty = True
@@ -903,6 +814,7 @@ class MainWindow(W.QMainWindow):
                 "選「否」則照舊存在當天的日期目錄。",
                 W.QMessageBox.Yes | W.QMessageBox.No, W.QMessageBox.Yes)
             if answer == W.QMessageBox.Yes:
+                self.cancel_preview(wait=True)
                 failed = storage.move_project_files(p, folder)
                 if failed:
                     self.show_error("有些錄音檔無法搬移，仍保留在原位置：\n" +
@@ -942,6 +854,18 @@ class MainWindow(W.QMainWindow):
         answer = W.QMessageBox.question(self, title, text, W.QMessageBox.Yes | W.QMessageBox.No, W.QMessageBox.No)
         return answer == W.QMessageBox.Yes
 
+    def _clamp_clips_to_mix(self):
+        total = self.project.mix_duration
+        if total <= 0:
+            return
+        self.project.clips = [
+            Clip(min(c.start, total), min(c.end, total))
+            for c in self.project.clips
+            if min(c.end, total) - min(c.start, total) >= 0.001
+        ] or [Clip(0, total)]
+        self.mark_start.setMaximum(total)
+        self.mark_end.setMaximum(total)
+
     def clear_track(self, index):
         track = self.project.track(index)
         if not track.recording or not self.confirm(
@@ -949,6 +873,7 @@ class MainWindow(W.QMainWindow):
             return
         track.recording, track.duration = "", 0.0
         track.punches, track.punch_undo = [], []
+        self._clamp_clips_to_mix()
         self.timeline.extra_waves[index - 1] = np.array([])
         self.sync_tracks_ui()
         self.mark_dirty(audio=True)
@@ -961,6 +886,7 @@ class MainWindow(W.QMainWindow):
             return
         del self.project.tracks[index - 1]
         del self.timeline.extra_waves[index - 1]
+        self._clamp_clips_to_mix()
         self.selected_track = 0
         self.sync_tracks_ui()
         self.mark_dirty(audio=True)
@@ -1117,13 +1043,15 @@ class MainWindow(W.QMainWindow):
                     self.render_play = False    # wait for the user to press play
         self.setWindowTitle(f"{APP_NAME} {VERSION_LABEL} · 未儲存")
 
-    def cancel_preview(self):
+    def cancel_preview(self, wait=False):
         job = self.preview_job
         if job is not None:
             job.cancel.set()
             self.preview_job = None
             self.render_play = False
             self.render_again = False
+            if wait:
+                job.wait(5000)
 
     def launch(self, function, callback):
         if self.busy:
@@ -1204,6 +1132,8 @@ class MainWindow(W.QMainWindow):
         def done(result):
             info, wave, audible = result
             self.project = Project(mode="record", backing=path, duration=0.0, clips=[])
+            self.saved_recordings.clear()
+            self.pending_trash.clear()
             self.selected_track = 0
             self.timeline.extra_waves = []
             self.backing_range = audible
@@ -1280,11 +1210,11 @@ class MainWindow(W.QMainWindow):
 
     # ------------------------------------------------------------ audio devices
     def ensure_session(self):
-        if not recorder.audio_available():
+        if not audio_backend.audio_available():
             self.record_panel.set_unavailable("此版本的 Qt 不支援錄音（需要 PySide6／Qt 6）。")
             return False
         if self.session is None:
-            self.session = recorder.AudioSession(self)
+            self.session = audio_backend.create_audio_backend(self)
             self.session.level.connect(self.on_record_level)
             self.session.clipped.connect(self.record_panel.mark_clipped)
             self.session.progress.connect(self.on_record_progress)
@@ -1292,50 +1222,63 @@ class MainWindow(W.QMainWindow):
             self.session.take_finished.connect(self.finish_recording)
             self.session.calibration_finished.connect(self.on_calibration_result)
             self.session.failed.connect(self.on_record_failed)
-            # Follow plugging/unplugging: fall back to the default output.
-            self.media_devices = QtMultimedia.QMediaDevices(self)
-            self.media_devices.audioOutputsChanged.connect(self.apply_playback_device)
+            # Follow plugging/unplugging for both input and output devices.
+            self.session.outputs_changed.connect(self.on_audio_devices_changed)
+            self.session.inputs_changed.connect(self.on_audio_devices_changed)
             self.populate_devices()
         elif not self.session.input_open:
             self.open_selected_input()
         return True
 
-    def populate_devices(self):
+    def on_audio_devices_changed(self):
+        self.apply_playback_device()
+        if self.session is None or self.recording_active or not self.project.is_record:
+            return
+        self.populate_devices(preserve_selection=True)
+
+    def populate_devices(self, preserve_selection=False):
         panel = self.record_panel
-        self.inputs, self.outputs = recorder.input_devices(), recorder.output_devices()
+        prev_in = self.selected_input().key if preserve_selection and self.selected_input() else None
+        prev_out = self.selected_output().key if preserve_selection and self.selected_output() else None
+        self.inputs, self.outputs = self.session.input_devices(), self.session.output_devices()
         for combo in (panel.input_combo, panel.channel_combo, panel.output_combo, panel.countdown_combo):
             combo.blockSignals(True)
         panel.input_combo.clear()
         panel.output_combo.clear()
-        for combo, devices, key in ((panel.input_combo, self.inputs, "record/input"),
-                                    (panel.output_combo, self.outputs, "record/output")):
+        for combo, devices, key, prev in ((panel.input_combo, self.inputs, "record/input", prev_in),
+                                          (panel.output_combo, self.outputs, "record/output", prev_out)):
             for device in devices:
-                combo.addItem(device.description())
-            saved = self.settings.value(key)
-            keys = [recorder.device_key(d) for d in devices]
+                combo.addItem(device.name)
+            saved = prev or self.settings.value(key)
+            keys = [d.key for d in devices]
             if saved in keys:
                 combo.setCurrentIndex(keys.index(saved))
-        countdown = int(self.float_setting("record/countdown", 3))
-        index = panel.countdown_combo.findData(countdown)
-        panel.countdown_combo.setCurrentIndex(max(0, index))
-        panel.volume_slider.setValue(round(self.float_setting("record/volume", -6.0) * 10))
+        if not preserve_selection:
+            countdown = int(self.float_setting("record/countdown", 3))
+            index = panel.countdown_combo.findData(countdown)
+            panel.countdown_combo.setCurrentIndex(max(0, index))
+            panel.volume_slider.setValue(round(self.float_setting("record/volume", -6.0) * 10))
         self.fill_channels()
         for combo in (panel.input_combo, panel.channel_combo, panel.output_combo, panel.countdown_combo):
             combo.blockSignals(False)
-        panel.countdown_combo.currentIndexChanged.connect(
-            lambda *_: self.settings.setValue("record/countdown", panel.countdown))
+        if not preserve_selection and not getattr(self, "_countdown_connected", False):
+            self._countdown_connected = True
+            panel.countdown_combo.currentIndexChanged.connect(
+                lambda *_: self.settings.setValue("record/countdown", panel.countdown))
         if not self.inputs:
-            panel.set_unavailable("找不到錄音裝置。請連接錄音介面後重新開啟程式。")
+            panel.set_unavailable("找不到錄音裝置。請連接錄音介面後稍候或重新連接。")
             return
         if not self.outputs:
             panel.set_unavailable("找不到播放裝置，無法在耳機播放伴奏。")
             return
+        panel.set_unavailable("")
+        panel.update_summary()
         self.open_selected_input()
 
     def fill_channels(self):
         panel = self.record_panel
         device = self.selected_input()
-        count = max(1, device.maximumChannelCount()) if device is not None else 1
+        count = max(1, device.max_channels) if device is not None else 1
         saved = int(self.float_setting("record/channel", 0))
         panel.channel_combo.clear()
         for i in range(min(count, 8)):
@@ -1354,7 +1297,7 @@ class MainWindow(W.QMainWindow):
         a, b = self.selected_input(), self.selected_output()
         if a is None or b is None:
             return None
-        return f"record/latency/{recorder.device_key(a)}-{recorder.device_key(b)}"
+        return f"record/latency/{a.key}-{b.key}"
 
     def current_latency(self):
         key = self.latency_key()
@@ -1412,15 +1355,17 @@ class MainWindow(W.QMainWindow):
         if self.session is None or self.recording_active:
             return
         panel = self.record_panel
-        input_key = recorder.device_key(self.selected_input()) if self.selected_input() is not None else None
+        input_dev = self.selected_input()
+        input_key = input_dev.key if input_dev is not None else None
         if input_key != self.settings.value("record/input"):
             panel.channel_combo.blockSignals(True)
             self.fill_channels()
             panel.channel_combo.blockSignals(False)
         if input_key:
             self.settings.setValue("record/input", input_key)
-        if self.selected_output() is not None:
-            self.settings.setValue("record/output", recorder.device_key(self.selected_output()))
+        output_dev = self.selected_output()
+        if output_dev is not None:
+            self.settings.setValue("record/output", output_dev.key)
         self.apply_playback_device()
         self.settings.setValue("record/channel", int(panel.channel_combo.currentData() or 0))
         self.open_selected_input()
@@ -1430,22 +1375,22 @@ class MainWindow(W.QMainWindow):
         record settings (e.g. the audio interface); otherwise, or when that
         device is gone, through the system default output."""
         out = getattr(getattr(self, "audio_player", None), "_audio_output", None)
-        if out is None or not hasattr(QtMultimedia, "QMediaDevices"):
+        if out is None:
             return
-        devices = QtMultimedia.QMediaDevices
         chosen = self.selected_output() if self.project.is_record and self.session is not None else None
-        if chosen is not None:
-            available = {recorder.device_key(d) for d in devices.audioOutputs()}
-            if recorder.device_key(chosen) not in available:
-                chosen = None
-        out.setDevice(chosen if chosen is not None else devices.defaultAudioOutput())
+        if self.session is not None:
+            self.session.apply_playback_device(out, chosen)
+        elif hasattr(QtMultimedia, "QMediaDevices"):
+            out.setDevice(QtMultimedia.QMediaDevices.defaultAudioOutput())
 
     def on_record_volume(self, value_db):
         self.settings.setValue("record/volume", value_db)
         if self.punch is not None or getattr(self, "baked_monitor", False) and self.recording_active:
             return  # the backing level is baked into this take's headphone mix
-        if self.session is not None and self.session.sink is not None:
-            self.session.sink.setVolume(min(1.0, 10 ** (value_db / 20)))
+        if self.project.backing_muted:
+            return  # keep backing muted in headphones
+        if self.session is not None:
+            self.session.set_monitor_volume(min(1.0, 10 ** (value_db / 20)))
 
     # ------------------------------------------------------------ recording
     def take_path(self, target, kind="", number=0):
@@ -1509,7 +1454,7 @@ class MainWindow(W.QMainWindow):
         self.pause()
         backing = self.project.backing
         others = self.monitor_tracks(target)
-        gain = min(1.0, 10 ** (self.record_panel.volume_db / 20))
+        gain = 0.0 if self.project.backing_muted else min(1.0, 10 ** (self.record_panel.volume_db / 20))
         def task(cancel, progress):
             progress("正在準備伴奏…" if not others else "正在準備伴奏與其他軌…")
             samples = decode_stereo(backing, cancel=cancel)
@@ -1525,7 +1470,12 @@ class MainWindow(W.QMainWindow):
     def begin_take(self, samples, target=0, baked=False):
         path = self.take_path(target)
         countdown = self.record_panel.countdown
-        volume = 1.0 if baked else min(1.0, 10 ** (self.record_panel.volume_db / 20))
+        if baked:
+            volume = 1.0
+        elif self.project.backing_muted:
+            volume = 0.0
+        else:
+            volume = min(1.0, 10 ** (self.record_panel.volume_db / 20))
         self.live_peaks = []
         self.take_track = target
         self.baked_monitor = baked
@@ -1651,10 +1601,10 @@ class MainWindow(W.QMainWindow):
             self.mark_dirty(audio=True)
             self.record_panel.set_done(p.duration, path)
             self.record_offset_label.setText(f"位移由錄音時間自動計算（已扣除 {latency:.1f} ms 延遲），可再手動微調")
-            failed = self.trash_files(replaced, keep={path})
+            failed = self.trash_replaced_files(replaced, keep={path})
             if failed:
                 self.show_error(f"有 {failed} 個舊錄音檔無法移到垃圾桶，仍保留在錄音資料夾。")
-            if result.peak >= .985:
+            if result.clipped:
                 self.statusBar().showMessage("錄音完成，但有破音；建議調低錄音介面的輸入增益後重錄")
             elif p.tracks:
                 self.statusBar().showMessage("第一軌錄音完成；其他軌依伴奏對齊")
@@ -1669,6 +1619,45 @@ class MainWindow(W.QMainWindow):
         """Every recording file a track uses: current take, undo versions, raw punch-ins."""
         files = [track.recording] + [u.recording for u in track.punch_undo] + [x.take for x in track.punches]
         return list(dict.fromkeys(f for f in files if f))
+
+    @staticmethod
+    def _norm_path(path):
+        try:
+            return str(Path(path).resolve())
+        except OSError:
+            return str(path)
+
+    def _record_saved_files(self):
+        self.saved_recordings = {self._norm_path(f) for f in self.project.all_recording_files()}
+
+    def trash_replaced_files(self, paths, keep=()):
+        """Trash replaced takes immediately unless a saved project still references them.
+
+        Files referenced by the last saved `.saxproj` are deferred to `pending_trash`
+        and only trashed once the user actually saves, so discarding unsaved takes
+        never breaks an existing saved project.
+        """
+        keep_norm = {self._norm_path(p) for p in keep if p}
+        immediate = []
+        for path in paths:
+            if not path:
+                continue
+            norm = self._norm_path(path)
+            if norm in keep_norm:
+                continue
+            if norm in self.saved_recordings:
+                self.pending_trash.add(path)
+            else:
+                immediate.append(path)
+        return self.trash_files(immediate, keep=keep)
+
+    def _flush_pending_trash(self):
+        if not self.pending_trash:
+            return 0
+        current = {self._norm_path(f) for f in self.project.all_recording_files()}
+        to_trash = [p for p in self.pending_trash if self._norm_path(p) not in current]
+        self.pending_trash.clear()
+        return self.trash_files(to_trash)
 
     def trash_files(self, paths, keep=()):
         """Move replaced recordings to the system trash; returns how many failed."""
@@ -1695,16 +1684,25 @@ class MainWindow(W.QMainWindow):
             return probe(path, cancel), waveform(path, cancel)
         def done(analysis):
             info, wave = analysis
+            p = self.project
+            prev_total = p.mix_duration
             replaced = self.track_files(track)
             track.recording, track.duration, track.backing_offset = path, info["duration"], offset
             track.punches, track.punch_undo = [], []
+            new_total = p.mix_duration
+            if new_total > prev_total and len(p.clips) == 1 and abs(p.clips[0].start) < 1e-6 \
+                    and abs(p.clips[0].end - prev_total) < 1e-3:
+                p.clips = [Clip(0, new_total)]
+                self.mark_start.setMaximum(new_total)
+                self.mark_end.setMaximum(new_total)
+                self.mark_end.setValue(new_total)
             self.timeline.extra_waves[target - 1] = wave
             self.sync_tracks_ui()
             self.mark_dirty(audio=True)
-            if self.trash_files(replaced, keep={path}):
+            if self.trash_replaced_files(replaced, keep={path}):
                 self.show_error("有些舊錄音檔無法移到垃圾桶，仍保留在錄音資料夾。")
             message = f"{self.track_label(target)} 錄音完成"
-            self.statusBar().showMessage(message + ("，但有破音；建議調低輸入增益後重錄" if result.peak >= .985
+            self.statusBar().showMessage(message + ("，但有破音；建議調低輸入增益後重錄" if result.clipped
                                                     else "；按播放聽合奏"))
             self.refresh()
         self.refresh_record_panel()
@@ -1718,6 +1716,9 @@ class MainWindow(W.QMainWindow):
         track = p.track(target)
         if self.busy or self.recording_active or not p.is_record or not track.recording:
             return
+        if not p.backing:
+            self.show_error("請先匯入伴奏")
+            return
         if self.session is None or not self.session.input_open:
             self.show_error("麥克風尚未開啟，請確認輸入裝置")
             return
@@ -1726,13 +1727,16 @@ class MainWindow(W.QMainWindow):
         self.pause()
         backing, recording, offset = p.backing, track.recording, track.backing_offset
         others = self.monitor_tracks(target)
-        gain = min(1.0, 10 ** (self.record_panel.volume_db / 20))
+        gain = 0.0 if p.backing_muted else min(1.0, 10 ** (self.record_panel.volume_db / 20))
+        track_gain = 0.0 if track.muted else 10 ** (track.db / 20)
+        track_pan = track.pan
         def task(cancel, progress):
             progress("正在準備重錄（伴奏＋目前錄音）…")
             back = decode_stereo(backing, cancel=cancel)
             rec = decode_mono(recording, rate=48000, cancel=cancel)
             return recorder.punch_playback(back, rec, offset, start, backing_gain=gain,
-                                           others=self.decode_monitor(others, cancel))
+                                           others=self.decode_monitor(others, cancel),
+                                           track_gain=track_gain, track_pan=track_pan)
         def ready(result):
             mix, begin = result
             self.begin_punch(mix, begin, start, target)
@@ -1782,10 +1786,27 @@ class MainWindow(W.QMainWindow):
             take = decode_mono(result.path, rate=48000, cancel=cancel)
             merged = recorder.splice_punch(old, take, punch["start"], punch["begin"],
                                            result.start_offset, latency)
-            writer = recorder.WavWriter(out, 48000, 1)
-            writer.write(merged)
-            writer.close()
-            return len(merged) / 48000, waveform(out, cancel)
+            tmp_out = Path(out).with_suffix(".wav.tmp")
+            writer = None
+            try:
+                writer = recorder.WavWriter(tmp_out, 48000, 1)
+                writer.write(merged)
+                writer.close()
+                if cancel and cancel.is_set():
+                    tmp_out.unlink(missing_ok=True)
+                    from .media import Cancelled
+                    raise Cancelled("作業已取消")
+                tmp_out.replace(out)
+                return len(merged) / 48000, waveform(out, cancel)
+            except BaseException:
+                if writer is not None:
+                    try:
+                        writer.close()
+                    except Exception:
+                        pass
+                tmp_out.unlink(missing_ok=True)
+                Path(out).unlink(missing_ok=True)
+                raise
         def done(analysis):
             seconds, wave = analysis
             track.punch_undo.append(PunchUndo(old_path, track.duration,
@@ -1916,6 +1937,8 @@ class MainWindow(W.QMainWindow):
         def done(result):
             info, wave, still = result
             self.project = Project(video=path, duration=info["duration"], clips=[Clip(0, info["duration"])])
+            self.saved_recordings.clear()
+            self.pending_trash.clear()
             self.selected_track = 0
             self.timeline.extra_waves = []
             self.backing_range = None
@@ -1980,10 +2003,11 @@ class MainWindow(W.QMainWindow):
         self.preview_path = ""
         self.preview_dirty = True
         self.position = 0
-        self.mark_start.setMaximum(self.project.duration)
-        self.mark_end.setMaximum(self.project.duration)
+        total = self.project.mix_duration
+        self.mark_start.setMaximum(total)
+        self.mark_end.setMaximum(total)
         self.mark_start.setValue(0)
-        self.mark_end.setValue(self.project.duration)
+        self.mark_end.setValue(total)
         self.video_name.setText(Path(self.project.source).name if self.project.source else "")
         self.timeline.project = self.project
         self.timeline.selected = -1
@@ -2174,7 +2198,7 @@ class MainWindow(W.QMainWindow):
         self.level.setValue(0)
 
     def seek(self, position):
-        self.position = max(0, min(position, self.project.duration))
+        self.position = max(0, min(position, self.project.mix_duration))
         if self.project.video and not self.project.is_record and not self.playing and not self.video_failed:
             # Show the real frame at the playhead instead of the import still.
             if state_stopped(self.video_player):
@@ -2209,8 +2233,15 @@ class MainWindow(W.QMainWindow):
             view.update()
         self.time_label.setText(f"原片時間 {clock(self.position)}")
         if self.project.is_record and not self.recording_active:
-            self.record_panel.set_punch_point(self.position)
-        self.edit_dialog.time_label.setText(f"{clock(self.position)} / {clock(self.project.duration)}")
+            target = self.selected_track
+            track = self.project.track(target)
+            if track.recording and track.duration > 0:
+                shift = self.project.track_shift(target)
+                eff_start = max(0.0, min(self.position - shift, max(0.0, track.duration - .2))) + shift
+                self.record_panel.set_punch_point(eff_start)
+            else:
+                self.record_panel.set_punch_point(self.position)
+        self.edit_dialog.time_label.setText(f"{clock(self.position)} / {clock(self.project.mix_duration)}")
         if self.edit_dialog.isVisible() and self.project.duration > 0:
             # Keep the playhead in view when the waveform is zoomed in.
             bar = self.edit_dialog.timeline_scroll.horizontalScrollBar()
@@ -2334,9 +2365,12 @@ class MainWindow(W.QMainWindow):
         if not self.project.source or self.busy:
             return
         self.push_undo()
-        self.project.clips = [Clip(0, self.project.duration)]
+        total = self.project.mix_duration
+        self.project.clips = [Clip(0, total)]
+        self.mark_start.setMaximum(total)
+        self.mark_end.setMaximum(total)
         self.mark_start.setValue(0)
-        self.mark_end.setValue(self.project.duration)
+        self.mark_end.setValue(total)
         self.mark_dirty()
         self.refresh()
 
@@ -2386,11 +2420,12 @@ class MainWindow(W.QMainWindow):
             frame.menu_button.setEnabled(idle)
         self.edit_dialog.autotrim_button.setEnabled(self.autotrim_button.isEnabled())
         self.duration_label.setText(f"輸出 {clock(self.project.output_duration)}")
-        whole = [Clip(0, self.project.duration)]
+        total = self.project.mix_duration
+        whole = [Clip(0, total)]
         if not has:
             self.edits_summary.setText("尚未錄音" if rec else "尚未匯入影片")
         elif self.project.clips == whole:
-            self.edits_summary.setText(f"未剪輯 · {clock(self.project.duration)}")
+            self.edits_summary.setText(f"未剪輯 · {clock(total)}")
         else:
             self.edits_summary.setText(f"已剪輯 · {len(self.project.clips)} 段 · 輸出 {clock(self.project.output_duration)}")
         if has:
@@ -2430,6 +2465,8 @@ class MainWindow(W.QMainWindow):
             self.project.save(path)
             self.project_path = path
             self.dirty = False
+            self._flush_pending_trash()
+            self._record_saved_files()
             self.setWindowTitle(f"{APP_NAME} {VERSION_LABEL} · {Path(path).name}")
             self.statusBar().showMessage("專案已儲存（原始影音檔請保留於原位置）")
         except Exception as exc:
@@ -2490,6 +2527,8 @@ class MainWindow(W.QMainWindow):
                                            len(self.project.punches))
                 self.record_offset_label.setText("已讀取儲存的位移 · 請播放核對")
             self.dirty = False
+            self.pending_trash.clear()
+            self._record_saved_files()
             self.preview_label.setText("按播放建立音效預覽")
             self.align_label.setText("已讀取儲存的位移 · 請播放核對")
             self.setWindowTitle(f"{APP_NAME} {VERSION_LABEL} · {Path(path).name}")

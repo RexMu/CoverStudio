@@ -11,3 +11,5 @@ test-output/
 tools/ffmpeg
 tools/ffprobe
 tools/licenses/
+tools/ffmpeg.exe
+tools/ffprobe.exe

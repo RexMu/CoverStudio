@@ -116,6 +116,7 @@ def render_mix(project: Project, output, cancel=None, progress=None):
                                 0 if track.muted else 10**(track.db/20), track.pan))
         backing = add_input(project.backing) if project.backing else None
         filters, labels = [], []
+        total = project.mix_duration
         for n, (index, fx, shift, gain, pan) in enumerate(sources):
             ir_input = None
             if fx.reverb_enabled and fx.mix > 0:
@@ -125,14 +126,14 @@ def render_mix(project: Project, output, cancel=None, progress=None):
             source = f"[{index}:a:0]" + ",".join(head + [shift_filter(shift)]) + ","
             filters += effect_filters(fx, source, f"[fx{n}]", ir_input, n)
             tail = [f"volume={gain:.9f}"] + ([pan_filter(pan)] if pan_filter(pan) else []) + \
-                ["apad", f"atrim=duration={project.duration:.9f}"]
+                ["apad", f"atrim=duration={total:.9f}"]
             filters.append(f"[fx{n}]" + ",".join(tail) + f"[t{n}]")
             labels.append(f"[t{n}]")
         if backing is not None:
             bg = 0 if project.backing_muted else 10**(project.backing_db/20)
             extra = [pan_filter(project.backing_pan)] if pan_filter(project.backing_pan) else []
             filters.append(f"[{backing}:a:0]" + ",".join(head + [shift_filter(project.offset), f"volume={bg:.9f}"]
-                                                      + extra + ["apad", f"atrim=duration={project.duration:.9f}"])
+                                                      + extra + ["apad", f"atrim=duration={total:.9f}"])
                            + "[backing]")
             labels.append("[backing]")
         if len(labels) > 1:
@@ -143,7 +144,7 @@ def render_mix(project: Project, output, cancel=None, progress=None):
             filters.append(f"[mixed]alimiter=limit={LIMIT:.6f}:level=0:latency=1[out]")
         else:
             filters.append("[mixed]anull[out]")
-        args += ["-filter_complex", ";".join(filters), "-map", "[out]", "-t", str(project.duration),
+        args += ["-filter_complex", ";".join(filters), "-map", "[out]", "-t", str(total),
                  "-c:a", "pcm_f32le", "-f", "wav", str(output)]
         if progress:
             progress("正在處理 EQ、壓縮、混響與多軌混音…" if len(sources) > 1 else
@@ -230,7 +231,7 @@ def export_stems(project: Project, folder, include_backing=True, cancel=None, pr
                 progress(f"正在輸出乾聲 {n}/{len(plan)}：{name}")
             if shift is None:
                 shift = audio_origin(probe(path, cancel))
-            dry_stem(path, work / name, shift, project.duration, project.clips, mono, cancel)
+            dry_stem(path, work / name, shift, project.mix_duration, project.clips, mono, cancel)
         work.rename(final)
     except BaseException:
         import shutil

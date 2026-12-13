@@ -168,6 +168,26 @@ def add_track(out, mono, src_start, rate=48000, gain=1.0, pan=0.0):
     return out
 
 
+def soft_limit(samples, knee=0.85, ceiling=0.99):
+    """Avoid harsh digital hard-clipping in headphone monitor mixes.
+
+    Signals peaking within [-1, 1] pass untouched (transparent); only overloaded
+    mixes are smoothly compressed below `ceiling`.
+    """
+    out = np.asarray(samples, np.float32)
+    if not out.size:
+        return out
+    peak = float(np.max(np.abs(out)))
+    if peak <= 1.0:
+        return out
+    x = out.astype(np.float64)
+    abs_x = np.abs(x)
+    headroom = ceiling - knee
+    shaped = np.where(abs_x <= knee, x,
+                      np.sign(x) * (knee + headroom * np.tanh((abs_x - knee) / headroom)))
+    return shaped.astype(np.float32)
+
+
 def monitor_mix(backing, others, rate=48000, backing_gain=1.0):
     """Headphone mix for a new take on another track: the backing from its
     start plus the other recorded tracks.
@@ -179,11 +199,11 @@ def monitor_mix(backing, others, rate=48000, backing_gain=1.0):
     out = out.copy()
     for mono, backing_offset, gain, pan in others:
         add_track(out, mono, backing_offset, rate, gain, pan)
-    return np.clip(out, -1, 1)
+    return soft_limit(out)
 
 
 def punch_playback(backing, recording, offset, start, rate=48000, preroll=PREROLL,
-                   backing_gain=1.0, others=()):
+                   backing_gain=1.0, others=(), track_gain=1.0, track_pan=0.0):
     """Headphone mix for a punch-in.
 
     backing: float32 (frames, 2); recording: float32 mono, both at `rate`.
@@ -199,18 +219,22 @@ def punch_playback(backing, recording, offset, start, rate=48000, preroll=PREROL
     out = np.zeros((frames, 2), np.float32)
     src0, dst0 = max(0, b0), max(0, -b0)
     count = min(len(backing) - src0, frames - dst0)
-    if count > 0:
+    if count > 0 and backing_gain > 0:
         out[dst0:dst0 + count] = backing[src0:src0 + count] * backing_gain
     r0, r1 = int(round(begin * rate)), int(round(start * rate))
     old = np.asarray(recording[r0:r1], np.float32).copy()
     fade = min(len(old), int(rate * .01))
     if fade:
         old[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
-    out[:len(old)] += old[:, None]
+    if track_gain > 0 and len(old):
+        left, right = 1.0 - max(0.0, track_pan), 1.0 + min(0.0, track_pan)
+        scaled = old * track_gain
+        out[:len(old), 0] += scaled * left
+        out[:len(old), 1] += scaled * right
     # Other tracks keep playing through the whole punch-in.
     for mono, track_offset, gain, pan in others:
         add_track(out, mono, begin - offset + track_offset, rate, gain, pan)
-    return np.clip(out, -1, 1), begin
+    return soft_limit(out), begin
 
 
 def splice_punch(recording, take, start, begin, start_offset, latency_ms, rate=48000,
@@ -290,6 +314,7 @@ class TakeResult:
     rate: int
     start_offset: float
     peak: float
+    clipped: bool = False
 
 
 # ------------------------------------------------------------- Qt session
@@ -367,6 +392,8 @@ def _make_session_class():
             self.start_offset = None
             self.backing_seconds = 0.0
             self.peak = 0.0
+            self.was_clipped = False
+            self._rx_remainder = bytearray()
             self.mode = None             # None | "take" | "calibrate"
             self.click_times = []
             self.timer = QtCore.QTimer(self)
@@ -390,6 +417,7 @@ def _make_session_class():
             fmt, name = pick_format(device, 48000, channels)
             self.in_format, self.in_channels, self.rate = name, fmt.channelCount(), fmt.sampleRate()
             self.channel = min(channel, self.in_channels - 1)
+            self._rx_remainder.clear()
             self.source = QtMultimedia.QAudioSource(device, fmt, self)
             self.source.setBufferSize(int(self.rate * fmt.bytesPerFrame() * .05))
             self.source_io = self.source.start()
@@ -418,12 +446,25 @@ def _make_session_class():
             data = raw.data() if hasattr(raw, "data") else bytes(raw)
             if not data:
                 return
+            frame_bytes = (4 if self.in_format in ("float", "int32") else 2) * self.in_channels
+            if self._rx_remainder:
+                self._rx_remainder.extend(data)
+                data = bytes(self._rx_remainder)
+                self._rx_remainder.clear()
+            usable_bytes = len(data) - (len(data) % frame_bytes)
+            if usable_bytes < len(data):
+                self._rx_remainder.extend(data[usable_bytes:])
+                data = data[:usable_bytes]
+            if not data:
+                return
             mono = to_mono(data, self.in_format, self.in_channels, self.channel)
             if not len(mono):
                 return
             peak = float(np.max(np.abs(mono)))
             self.level.emit(peak)
             if peak >= CLIP_LEVEL and is_clipping(mono):
+                if self.recording:
+                    self.was_clipped = True
                 self.clipped.emit()
             if self.recording:
                 self.peak = max(self.peak, peak)
@@ -506,7 +547,7 @@ def _make_session_class():
                 self.failed.emit("錄音在伴奏開始前就停止了")
                 return
             self.take_finished.emit(TakeResult(str(writer.path), writer.seconds, self.rate,
-                                               self.start_offset, self.peak))
+                                               self.start_offset, self.peak, self.was_clipped))
 
         def cancel(self):
             """Stop without reporting a result (window closing, dialog closed)."""
@@ -550,7 +591,7 @@ def _make_session_class():
         # ---- shared
         def _begin(self, mode, countdown):
             self.mode = mode
-            self.recorded, self.peak, self.start_offset = 0, 0.0, None
+            self.recorded, self.peak, self.was_clipped, self.start_offset = 0, 0.0, False, None
             self._drain()           # discard audio captured before the take
             self.recorded = 0
             self.recording = True

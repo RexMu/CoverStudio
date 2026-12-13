@@ -174,6 +174,31 @@ class Project:
     def output_duration(self):
         return sum(c.end - c.start for c in self.clips)
 
+    @property
+    def mix_duration(self):
+        """Full timeline span covering track 1 and any extra tracks extending past it."""
+        end = self.duration
+        if self.is_record:
+            for k, track in enumerate(self.tracks, start=1):
+                if track.recording and track.duration > 0:
+                    end = max(end, self.track_shift(k) + track.duration)
+        return max(0.0, end)
+
+    def all_recording_files(self):
+        """All recording/undo/raw punch-in file paths referenced by every track."""
+        files = []
+        for k in range(self.track_count):
+            t = self.track(k)
+            if t.recording:
+                files.append(t.recording)
+            for u in t.punch_undo:
+                if u.recording:
+                    files.append(u.recording)
+            for p in t.punches:
+                if p.take:
+                    files.append(p.take)
+        return list(dict.fromkeys(files))
+
     def validate(self):
         def bounded(value, lo, hi, label):
             if not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
@@ -186,12 +211,13 @@ class Project:
             bounded(v, -60, 12, "音量")
         for fx in [self.effects] + [t.effects for t in self.tracks]:
             self._validate_effects(fx, bounded)
+        self._validate_tracks(bounded)
+        max_end = max(self.duration, self.mix_duration)
         prev = 0.0
         for c in self.clips:
-            bounded(c.start, prev, self.duration, "片段起點")
-            bounded(c.end, c.start + 0.001, self.duration + 0.001, "片段終點")
+            bounded(c.start, prev, max_end, "片段起點")
+            bounded(c.end, c.start + 0.001, max_end + 0.001, "片段終點")
             prev = c.end
-        self._validate_tracks(bounded)
 
     @staticmethod
     def _validate_effects(fx, bounded):
@@ -269,14 +295,22 @@ class Project:
                 # Absolute paths support drives different from the project drive.
                 data[key] = str(Path(data[key]).resolve())
         for undo in data["punch_undo"]:
-            undo["recording"] = str(Path(undo["recording"]).resolve())
+            if undo["recording"]:
+                undo["recording"] = str(Path(undo["recording"]).resolve())
+        for punch in data["punches"]:
+            if punch["take"]:
+                punch["take"] = str(Path(punch["take"]).resolve())
         if data["folder"]:
             data["folder"] = str(Path(data["folder"]).resolve())
         for track in data["tracks"]:
             if track["recording"]:
                 track["recording"] = str(Path(track["recording"]).resolve())
             for undo in track["punch_undo"]:
-                undo["recording"] = str(Path(undo["recording"]).resolve())
+                if undo["recording"]:
+                    undo["recording"] = str(Path(undo["recording"]).resolve())
+            for punch in track["punches"]:
+                if punch["take"]:
+                    punch["take"] = str(Path(punch["take"]).resolve())
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(path)
@@ -314,9 +348,24 @@ class Project:
                     tracks=tracks)
         except (KeyError, TypeError, AttributeError) as exc:
             raise ValueError("專案檔格式不正確或缺少必要欄位") from exc
-        for name in ("video", "backing", "recording"):
-            value = getattr(p, name)
+        base = Path(path).parent
+
+        def resolve_rel(value):
             if value and not Path(value).is_absolute():
-                setattr(p, name, str((Path(path).parent / value).resolve()))
+                return str((base / value).resolve())
+            return value
+
+        for name in ("video", "backing", "recording", "folder"):
+            setattr(p, name, resolve_rel(getattr(p, name)))
+        for u in p.punch_undo:
+            u.recording = resolve_rel(u.recording)
+        for punch in p.punches:
+            punch.take = resolve_rel(punch.take)
+        for track in p.tracks:
+            track.recording = resolve_rel(track.recording)
+            for u in track.punch_undo:
+                u.recording = resolve_rel(u.recording)
+            for punch in track.punches:
+                punch.take = resolve_rel(punch.take)
         p.validate()
         return p
